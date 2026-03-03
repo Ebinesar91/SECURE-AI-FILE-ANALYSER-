@@ -201,12 +201,19 @@ def _parse_single_xml(file_path: str) -> list[dict]:
             except ValueError:
                 logger.debug("Could not convert CVSS value '%s' to float.", cvss_raw)
 
+        # --- Risk Score ---
+        risk_weight = 5 if _is_target_severity(severity.strip().lower() if severity else "") and severity.strip().lower() == "critical" else 3
+        risk_score = None
+        if cvss_score is not None:
+            risk_score = round(risk_weight * cvss_score, 2)
+
         findings.append({
             "name":        name,
             "severity":    severity or "Unknown",
             "description": description,
             "evidence":    evidence,
             "cvss_score":  cvss_score,
+            "risk_score":  risk_score,
             "source_file": file_path,
         })
 
@@ -341,12 +348,21 @@ def _parse_single_json(file_path: str) -> list[dict]:
                 except (TypeError, ValueError):
                     pass
 
+        # --- Risk Score ---
+        # Weights: Critical=5, High=3
+        severity_lower = str(severity).strip().lower() if severity else ""
+        risk_weight = 5 if severity_lower == "critical" else 3
+        risk_score = None
+        if cvss_score is not None:
+            risk_score = round(risk_weight * cvss_score, 2)
+
         findings.append({
             "name":        str(name),
             "severity":    str(severity) if severity else "Unknown",
             "description": str(description),
             "evidence":    str(evidence),
             "cvss_score":  cvss_score,
+            "risk_score":  risk_score,
             "source_file": file_path,
         })
 
@@ -392,47 +408,62 @@ def parse_json_files(folder_path: str) -> list[dict]:
 # 4. Top-level Orchestrator
 # ===========================================================================
 
-def get_high_critical_findings(zip_path: str) -> list[dict]:
+def get_high_critical_findings(input_path: str) -> list[dict]:
     """
-    End-to-end orchestrator: extracts the ZIP archive, scans for XML and JSON
-    files, and returns a combined, deduplicated list of High/Critical findings.
-
-    Args:
-        zip_path (str): Absolute path to a ZIP archive containing report files.
-
-    Returns:
-        list[dict]: Structured findings, each with keys:
-                    name, severity, description, evidence, cvss_score, source_file.
-
-    Raises:
-        FileNotFoundError: If zip_path does not exist.
-        zipfile.BadZipFile: If the archive cannot be opened.
+    End-to-end orchestrator: 
+    1. Detects input type (ZIP vs Single File).
+    2. Runs the Normalization Layer (detects XML, JSON, TXT, and raw logs).
+    3. Filters for High/Critical findings and calculates risk scores.
     """
+    import normalizer  # Late import to prevent circular dependency
+    
     findings: list[dict] = []
+    raw_standardized_findings = []
 
-    # Use a temporary directory so we never litter the user's filesystem
-    with tempfile.TemporaryDirectory(prefix="secure_auditor_") as tmp_dir:
-        logger.info("Using temporary extraction directory: %s", tmp_dir)
+    if input_path.lower().endswith(".zip"):
+        # Scenario: ZIP Archive - Extract and normalize directory
+        with tempfile.TemporaryDirectory(prefix="secure_auditor_") as tmp_dir:
+            logger.info("Using temporary extraction directory: %s", tmp_dir)
+            try:
+                extract_zip(input_path, tmp_dir)
+                raw_standardized_findings = normalizer.normalize_directory(tmp_dir)
+            except (FileNotFoundError, zipfile.BadZipFile, ValueError) as exc:
+                logger.error("Extraction failed: %s", exc)
+                raise
+    else:
+        # Scenario: Single File - Normalize directly
+        logger.info("Processing as single file: %s", input_path)
+        raw_standardized_findings = normalizer.normalize_file(input_path)
 
-        try:
-            extract_zip(zip_path, tmp_dir)
-        except (FileNotFoundError, zipfile.BadZipFile, ValueError) as exc:
-            logger.error("Extraction failed: %s", exc)
-            raise
-
-        # --- Parse XML files ---
-        try:
-            xml_findings = parse_xml_files(tmp_dir)
-            findings.extend(xml_findings)
-        except NotADirectoryError as exc:
-            logger.error("XML parsing skipped — bad directory: %s", exc)
-
-        # --- Parse JSON files ---
-        try:
-            json_findings = parse_json_files(tmp_dir)
-            findings.extend(json_findings)
-        except NotADirectoryError as exc:
-            logger.error("JSON parsing skipped — bad directory: %s", exc)
+    # --- Layer 2: Parser (Filter High/Critical + Calculate Risk) ---
+    for f in raw_standardized_findings:
+            severity = str(f.get("severity", "")).strip().lower()
+            
+            if _is_target_severity(severity):
+                # Map standardized keys back to internal scoring schema
+                cvss_val = f.get("cvss")
+                cvss_score = None
+                if cvss_val and str(cvss_val).strip():
+                    try:
+                        cvss_score = float(cvss_val)
+                    except ValueError:
+                        pass
+                
+                # Risk calculation
+                risk_weight = 5 if severity == "critical" else 3
+                risk_score = None
+                if cvss_score is not None:
+                    risk_score = round(risk_weight * cvss_score, 2)
+                
+                findings.append({
+                    "name":        f.get("name", "Unknown"),
+                    "severity":    f.get("severity", "Unknown"),
+                    "description": f.get("description", ""),
+                    "evidence":    f.get("evidence", ""),
+                    "cvss_score":  cvss_score,
+                    "risk_score":  risk_score,
+                    "source_file": f.get("source_file", "Unknown"),
+                })
 
     logger.info("Total High/Critical findings returned: %d", len(findings))
     return findings

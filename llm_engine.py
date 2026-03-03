@@ -15,6 +15,7 @@ Separation of Concerns:
 - Does NOT parse files, render PDFs, or interact with the GUI.
 """
 
+import os
 import logging
 import shutil
 import subprocess
@@ -29,8 +30,8 @@ logger = logging.getLogger(__name__)
 
 # Severity → numeric risk weight used in the scoring table
 SEVERITY_WEIGHT: dict[str, int] = {
-    "critical": 10,
-    "high":     7,
+    "critical": 5,
+    "high":     3,
 }
 
 # Fallback text when a field is empty or missing
@@ -86,6 +87,7 @@ def _build_findings_block(findings: list[dict]) -> str:
             f"  • Name        : {name}\n"
             f"  • Severity    : {severity.upper()}\n"
             f"  • CVSS Score  : {cvss}\n"
+            f"  • Risk Score  : {finding.get('risk_score', MISSING)}\n"
             f"  • Description : {description}\n"
             f"  • Evidence    : {evidence}\n"
             f"  • Source File : {source}\n"
@@ -215,13 +217,14 @@ SECTION 1 — EXECUTIVE SUMMARY
 SECTION 2 — TECHNICAL SCORING TABLE
 ──────────────────────────────────────────────────────────────────────────────
   Produce a structured table with the following columns:
-    | # | Vulnerability Name | Severity | CVSS Score | Risk Weight | Status |
+    | # | Vulnerability Name | Severity | CVSS Score | Risk Score | Status |
 
   Rules for this table:
     • List ALL findings from the input, one row per finding.
-    • "CVSS Score" — use the value from the input; write "Insufficient data"
+    • "CVSS Score" — use the value from the input; write "Insufficient data for scoring"
       if not available.
-    • "Risk Weight" — assign 10 for Critical, 7 for High.
+    • "Risk Score" — use the calculated Risk Score from the input (Weight * CVSS).
+      If missing, write "Insufficient data for scoring".
     • "Status" — always write "Open" (we do not have remediation data).
     • Sort rows: Critical first, then High; alphabetical by name within each group.
 
@@ -308,9 +311,16 @@ def _check_ollama_installed() -> str:
         OllamaNotFoundError: If ollama is not found on the system PATH.
     """
     ollama_path = shutil.which("ollama")
+    
+    # Fallback to known installation path provided by user
+    if not ollama_path:
+        custom_path = r"C:\Users\ebine\AppData\Local\Programs\Ollama\ollama.exe"
+        if os.path.exists(custom_path):
+            ollama_path = custom_path
+            
     if not ollama_path:
         raise OllamaNotFoundError(
-            "The 'ollama' executable was not found on your system PATH.\n"
+            "The 'ollama' executable was not found on your system PATH or local install dir.\n"
             "Please install Ollama from https://ollama.com and ensure it is "
             "added to PATH before running this application."
         )
@@ -367,100 +377,61 @@ def _check_model_available(model_name: str) -> None:
     logger.info("Model '%s' is available locally.", model_name)
 
 
-def run_local_llm(
-    prompt: str,
-    model_name: str = DEFAULT_MODEL,
-    timeout: int = LLM_TIMEOUT_SECONDS,
-) -> str:
+def run_local_llm(prompt: str) -> str:
     """
-    Runs the local Ollama model as a subprocess, passes the prompt via stdin,
+    Runs the local Ollama model (llama3) as a subprocess, passes the prompt via stdin,
     and returns the model's response via stdout.
-
-    This function is fully offline — it does NOT make any network calls.
-    Communication happens entirely through the local Ollama daemon process.
-
-    Pipeline:
-        prompt (str) → stdin → [ollama run <model>] → stdout → response (str)
-
-    Args:
-        prompt     (str) : The fully constructed prompt string (from build_prompt).
-        model_name (str) : The local Ollama model tag to invoke.
-                           Defaults to DEFAULT_MODEL ('llama3').
-        timeout    (int) : Maximum seconds to wait for a response before raising
-                           OllamaTimeoutError. Defaults to LLM_TIMEOUT_SECONDS.
-
-    Returns:
-        str: The raw text response from the local model, stripped of leading/
-             trailing whitespace.
-
-    Raises:
-        OllamaNotFoundError  : 'ollama' binary is not installed / not on PATH.
-        OllamaModelError     : The requested model is not pulled locally.
-        OllamaTimeoutError   : Model did not respond within the timeout window.
-        OllamaRuntimeError   : The Ollama process exited with a non-zero code.
-        ValueError           : If the prompt string is empty.
+    
+    Robustness Enhancements:
+    - Specifically detects missing models and provides 'ollama pull' instructions.
+    - Specifically detects missing Ollama installation and provides download link.
+    - Returns all errors with 'Error:' prefix for easy GUI handling.
     """
-    # --- Input validation ---
-    if not isinstance(prompt, str) or not prompt.strip():
-        raise ValueError("prompt must be a non-empty string.")
-
-    # --- Pre-flight checks (fast-fail before spawning a process) ---
-    ollama_path = _check_ollama_installed()
-    _check_model_available(model_name)
-
-    prompt_bytes = prompt.encode("utf-8")
-    logger.info(
-        "Invoking Ollama model '%s' with prompt (%d bytes). Timeout: %ds.",
-        model_name, len(prompt_bytes), timeout
-    )
+    if not prompt or not prompt.strip():
+        return "Error: Empty prompt provided. No data to analyze."
 
     try:
-        process = subprocess.run(
-            # Use the resolved absolute path — never pass a bare string to avoid
-            # shell injection (shell=False is the default and is explicitly kept).
-            [ollama_path, "run", model_name],
-            input=prompt_bytes,          # Pass prompt as raw bytes via stdin
-            capture_output=True,         # Capture stdout and stderr separately
-            timeout=timeout,
-            shell=False,                 # SECURITY: never set to True
-            check=False,                 # Inspect returncode manually
+        # Resolve path
+        ollama_path = _check_ollama_installed()
+        
+        # Execute ollama run llama3
+        # We capture both stdout and stderr to differentiate between model output and errors
+        result = subprocess.run(
+            [ollama_path, "run", "llama3"],
+            input=prompt,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False
         )
+
+        # Handle process failure
+        if result.returncode != 0:
+            stderr = result.stderr.strip() if result.stderr else ""
+            
+            # Scenario: Model is not pulled
+            if "not found" in stderr.lower() and "llama3" in stderr.lower():
+                return "Error: Model 'llama3' not found in local Ollama store. Please run 'ollama pull llama3' in your terminal."
+            
+            # Scenario: General Subprocess failure
+            error_msg = stderr if stderr else f"Ollama process exited with code {result.returncode}."
+            return f"Error: {error_msg}"
+
+        # Handle empty successful output
+        if not result.stdout or not result.stdout.strip():
+            return "Error: Ollama succeeded but returned no text content. The model might be failing to generate a response."
+
+        return result.stdout.strip()
+
     except FileNotFoundError:
-        # Should not reach here after _check_ollama_installed(), but guard anyway
-        raise OllamaNotFoundError(
-            f"Ollama binary disappeared unexpectedly at path: {ollama_path}"
+        # Scenario: Ollama not installed
+        return (
+            "Error: 'ollama' executable not found. Please download and install Ollama from "
+            "https://ollama.com and ensure it is in your system PATH."
         )
-    except subprocess.TimeoutExpired:
-        raise OllamaTimeoutError(
-            f"Ollama model '{model_name}' did not respond within {timeout} seconds.\n"
-            "Consider increasing LLM_TIMEOUT_SECONDS for large prompts or slow hardware."
-        )
-
-    # --- Decode stdout safely (replace undecodeable bytes rather than crashing) ---
-    stdout = process.stdout.decode("utf-8", errors="replace").strip()
-    stderr = process.stderr.decode("utf-8", errors="replace").strip()
-
-    if process.returncode != 0:
-        logger.error(
-            "Ollama exited with code %d. stderr: %s",
-            process.returncode, stderr or "(empty)"
-        )
-        raise OllamaRuntimeError(
-            f"Ollama process exited with code {process.returncode}.\n"
-            f"stderr: {stderr or '(no output)'}"
-        )
-
-    if not stdout:
-        logger.warning(
-            "Ollama returned an empty response. stderr: %s",
-            stderr or "(empty)"
-        )
-        return "[No response received from the local model. Check Ollama logs.]"
-
-    logger.info(
-        "Ollama response received. Length: %d chars.", len(stdout)
-    )
-    return stdout
+    except Exception as e:
+        # Scenario: Unexpected crash
+        return f"Error: An unexpected error occurred while communicating with Ollama: {str(e)}"
 
 
 # ===========================================================================

@@ -290,11 +290,11 @@ def _make_body_page_template(doc, report_id: str, generated_at: str) -> PageTemp
         # ── Footer: classification (left) + date (centre) + page (right) ─
         canvas.setFont("Helvetica-Bold", 7)
         canvas.setFillColor(COLOR_CRITICAL)
-        canvas.drawString(MARGIN_LEFT, 1.0 * cm, CLASSIFICATION)
+        canvas.drawString(MARGIN_LEFT, 1.0 * cm, f"● {CLASSIFICATION}")
 
         canvas.setFont("Helvetica", 7)
         canvas.setFillColor(COLOR_MID_GREY)
-        canvas.drawCentredString(w / 2, 1.0 * cm, f"Generated: {generated_at}")
+        canvas.drawCentredString(w / 2, 1.0 * cm, f"Report Date: {generated_at}")
 
         canvas.drawRightString(w - MARGIN_RIGHT, 1.0 * cm,
                                f"Page {document.page}")
@@ -389,12 +389,21 @@ def _build_title_page(styles: dict, generated_at: str, report_id: str) -> list:
     story.append(meta_table)
     story.append(Spacer(1, 2 * cm))
 
+    # --- Title page Org context (if any) ---
+    story.append(
+        Paragraph(
+            "OFFLINE SECURITY ASSESSMENT DASHBOARD",
+            ParagraphStyle("tagline", fontName="Helvetica-Bold", fontSize=10, textColor=COLOR_SECONDARY, alignment=TA_CENTER)
+        )
+    )
+
+    story.append(Spacer(1, 2 * cm))
+
     # ── Confidentiality notice ────────────────────────────────────────────
     notice = (
-        "This report contains confidential and sensitive security information. "
-        "It is intended solely for the use of the organisation that commissioned "
-        "the audit. Unauthorised disclosure, copying, or distribution of this "
-        "document is strictly prohibited."
+        "CONFIDENTIAL: This report contains sensitive security findings discovered via "
+        "local AI analysis. It is intended solely for the organisation specified above. "
+        "All data processed remained local – no external API calls were made."
     )
     story.append(
         Paragraph(
@@ -424,12 +433,42 @@ def _section_header(title: str, styles: dict) -> list:
     ]
 
 
+def _build_summary_box(text: str, styles: dict) -> list:
+    """Builds the severity breakdown summary section."""
+    crit_count = len(re.findall(r"\[CRITICAL\]", text, re.I))
+    high_count = len(re.findall(r"\[HIGH\]", text, re.I))
+
+    data = [
+        [Paragraph(f"<b>CRITICAL FINDINGS:</b>", styles["body"]), Paragraph(str(crit_count), styles["body"])],
+        [Paragraph(f"<b>HIGH FINDINGS:</b>", styles["body"]), Paragraph(str(high_count), styles["body"])]
+    ]
+
+    tbl = Table(data, colWidths=[6 * cm, 2 * cm])
+    tbl.setStyle(TableStyle([
+        ('TEXTCOLOR', (1, 0), (1, 0), COLOR_CRITICAL),
+        ('TEXTCOLOR', (1, 1), (1, 1), COLOR_HIGH),
+        ('FONTNAME', (1,0), (1,1), 'Helvetica-Bold'),
+        ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
+        ('GRID', (0,0), (-1,-1), 0.5, COLOR_RULE),
+    ]))
+
+    return [
+        Paragraph("<b>FINDINGS SEVERITY BREAKDOWN</b>", styles["subheading"]),
+        tbl,
+        Spacer(1, 0.5 * cm)
+    ]
+
 def _build_executive_summary(text: str, styles: dict) -> list:
     """
     Parses the Executive Summary block out of the LLM report text and
     renders it as styled paragraphs.
     """
     story = _section_header("SECTION 1 — EXECUTIVE SUMMARY", styles)
+
+    # Insert severity breakdown summary
+    story.extend(_build_summary_box(text, styles))
+
+    story.append(Paragraph("<b>Overview</b>", styles["subheading"]))
 
     paragraphs = _extract_section(text, "SECTION 1", "SECTION 2")
     if not paragraphs:
@@ -469,13 +508,11 @@ def _build_scoring_table(text: str, styles: dict) -> list:
     data_rows   = table_rows[1:]
 
     col_count   = len(header_row)
-    # Distribute column widths sensibly
-    col_width_map = {
-        1: [1.2 * cm, 6.5 * cm, 2.2 * cm, 2.5 * cm, 2.5 * cm, 2.0 * cm],
-        0: None,
-    }
-    col_widths = col_width_map.get(int(col_count == 6),
-                                   [PAGE_WIDTH / col_count] * col_count)
+    # Distribute column widths sensibly (Updated for #, Name, Severity, CVSS, Risk Score, Status)
+    if col_count == 6:
+        col_widths = [1.0 * cm, 7.0 * cm, 2.2 * cm, 2.2 * cm, 2.5 * cm, 1.8 * cm]
+    else:
+        col_widths = [PAGE_WIDTH / col_count] * col_count
 
     def _styled_cell(val: str, is_header: bool = False) -> Paragraph:
         style = styles["table_header"] if is_header else styles["table_cell"]

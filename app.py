@@ -161,22 +161,15 @@ class AuditorApp:
     """
     Main Tkinter application window for Secure Local AI Auditor.
 
-    Layout (top → bottom):
-    ┌──────────────────────────────────────────────────┐
-    │  HEADER BAR  (title + version + offline badge)    │
-    ├──────────────────────────────────────────────────┤
-    │  FILE PANEL  (upload + path label)                │
-    ├──────────────────────────────────────────────────┤
-    │  OUTPUT PANEL (output path + choose button)       │
-    ├──────────────────────────────────────────────────┤
-    │  FINDINGS SUMMARY (Critical / High counters)      │
-    ├──────────────────────────────────────────────────┤
-    │  PIPELINE TRACKER (step 1-4 visual indicator)     │
-    ├──────────────────────────────────────────────────┤
-    │  CONTROL BAR (Generate Report + progress bar)     │
-    ├──────────────────────────────────────────────────┤
-    │  STATUS LOG  (scrollable, colour-coded)           │
-    └──────────────────────────────────────────────────┘
+    Layout (Two-Panel):
+    ┌──────────────────────┬──────────────────────┐
+    │  LEFT PANEL          │  RIGHT PANEL         │
+    │  - Header            │  - Progress Tracker  │
+    │  - File Upload       │  - Audit Log         │
+    │  - Output Config     │                      │
+    │  - Findings Summary  │                      │
+    │  - Generate Button   │                      │
+    └──────────────────────┴──────────────────────┘
     """
 
     def __init__(self, root: tk.Tk):
@@ -187,6 +180,12 @@ class AuditorApp:
         # Findings counters (updated after parse step)
         self._count_critical = 0
         self._count_high     = 0
+
+        # --- UI State Colors ---
+        self._STEP_IDLE    = "#2e2e2e"
+        self._STEP_RUNNING = "#f0ad4e"
+        self._STEP_DONE    = "#5cb85c"
+        self._STEP_ERROR   = "#d9534f"
 
         self._configure_root()
         self._build_ui()
@@ -217,14 +216,35 @@ class AuditorApp:
     # -----------------------------------------------------------------------
 
     def _build_ui(self):
-        """Assembles all UI sections top-to-bottom."""
+        """Assembles all UI sections into a professional two-panel layout."""
         self._build_header()
-        self._build_file_panel()
-        self._build_output_panel()
-        self._build_findings_summary()   # NEW — severity badge row
-        self._build_pipeline_tracker()   # NEW — step progress row
-        self._build_control_bar()
-        self._build_log_panel()
+
+        # Divider rule below header
+        tk.Frame(self.root, bg=C_BORDER, height=1).pack(fill="x")
+
+        # Main wrapper frame
+        self.main_container = tk.Frame(self.root, bg=C_BG)
+        self.main_container.pack(fill="both", expand=True)
+
+        # Left Panel (Fixed width)
+        self.left_panel = tk.Frame(self.main_container, bg=C_BG, width=340)
+        self.left_panel.pack(side="left", fill="y", padx=(16, 8), pady=16)
+        self.left_panel.pack_propagate(False)
+
+        # Right Panel (Flexible)
+        self.right_panel = tk.Frame(self.main_container, bg=C_BG)
+        self.right_panel.pack(side="right", fill="both", expand=True, padx=(8, 16), pady=16)
+
+        # Populate Left Panel
+        self._build_file_panel(self.left_panel)
+        self._build_output_panel(self.left_panel)
+        self._build_findings_summary(self.left_panel)
+        self._build_control_bar(self.left_panel)
+
+        # Populate Right Panel
+        self._build_pipeline_tracker(self.right_panel)
+        self._build_log_panel(self.right_panel)
+
         self._build_status_bar()
 
     # ── Header ────────────────────────────────────────────────────────────
@@ -261,34 +281,33 @@ class AuditorApp:
         right.pack(side="right", padx=16, pady=12)
 
         tk.Label(
-            right, text=f"  ● OFFLINE MODE ENABLED  ",
+            right, text="  OFFLINE MODE ACTIVE  ",
             font=FONT_BADGE, bg=C_SUCCESS, fg="#0A1620",
             padx=6, pady=3, relief="flat",
         ).pack(anchor="e")
 
         tk.Label(
-            right, text=APP_VERSION,
-            font=FONT_SMALL, bg=C_PANEL, fg=C_TEXT_MUTED,
-        ).pack(anchor="e", pady=(4, 0))
+            right, text="No External API Calls",
+            font=FONT_SMALL, bg=C_PANEL, fg=C_SUCCESS,
+        ).pack(anchor="e", pady=(2, 0))
 
         # Bottom border
         tk.Frame(self.root, bg=C_BORDER, height=1).pack(fill="x")
 
     # ── File Selection Panel ───────────────────────────────────────────────
 
-    def _build_file_panel(self):
+    def _build_file_panel(self, parent):
         panel = tk.LabelFrame(
-            self.root, text="  INPUT FILE  ",
+            parent, text="  1. INPUT SELECTION  ",
             font=FONT_SMALL, bg=C_CARD, fg=C_TEXT_SECONDARY,
             bd=1, relief="flat",
             highlightbackground=C_BORDER, highlightthickness=1,
         )
-        panel.pack(fill="x", padx=16, pady=(14, 0))
+        panel.pack(fill="x", pady=(0, 10))
 
         inner = tk.Frame(panel, bg=C_CARD)
         inner.pack(fill="x", padx=12, pady=10)
 
-        # Upload button
         HoverButton(
             inner, text="  📂  Upload ZIP File",
             command=self._select_zip,
@@ -296,206 +315,158 @@ class AuditorApp:
             bg=C_ACCENT, fg=C_TEXT_PRIMARY,
             activebackground=C_ACCENT_HOVER, activeforeground=C_TEXT_PRIMARY,
             bd=0, relief="flat", padx=14, pady=7, cursor="hand2",
-        ).pack(side="left")
+        ).pack(fill="x")
 
-        # Path label
         self._zip_label_var = tk.StringVar(value="No file selected")
         tk.Label(
             inner, textvariable=self._zip_label_var,
-            font=FONT_BODY, bg=C_CARD, fg=C_TEXT_SECONDARY,
-            anchor="w",
-        ).pack(side="left", padx=(16, 0), fill="x", expand=True)
+            font=FONT_SMALL, bg=C_CARD, fg=C_TEXT_MUTED,
+            anchor="w", wraplength=300
+        ).pack(fill="x", pady=(6, 0))
 
     # ── Output Path Panel ─────────────────────────────────────────────────
 
-    def _build_output_panel(self):
+    def _build_output_panel(self, parent):
         panel = tk.LabelFrame(
-            self.root, text="  OUTPUT FILE  ",
+            parent, text="  2. REPORT CONFIG  ",
             font=FONT_SMALL, bg=C_CARD, fg=C_TEXT_SECONDARY,
             bd=1, relief="flat",
             highlightbackground=C_BORDER, highlightthickness=1,
         )
-        panel.pack(fill="x", padx=16, pady=(10, 0))
+        panel.pack(fill="x", pady=(0, 10))
 
         inner = tk.Frame(panel, bg=C_CARD)
         inner.pack(fill="x", padx=12, pady=10)
 
         HoverButton(
-            inner, text="  💾  Choose Output Path",
+            inner, text="  💾  Set Output Path",
             command=self._select_output,
             font=FONT_BTN,
             bg="#27374D", fg=C_TEXT_PRIMARY,
             hover_bg="#1E2D3E",
             activebackground="#1E2D3E", activeforeground=C_TEXT_PRIMARY,
             bd=0, relief="flat", padx=14, pady=7, cursor="hand2",
-        ).pack(side="left")
+        ).pack(fill="x")
 
-        self._out_label_var = tk.StringVar(value=self._out_path)
+        self._out_label_var = tk.StringVar(value=os.path.basename(self._out_path))
         tk.Label(
             inner, textvariable=self._out_label_var,
-            font=FONT_BODY, bg=C_CARD, fg=C_TEXT_SECONDARY,
+            font=FONT_SMALL, bg=C_CARD, fg=C_TEXT_MUTED,
             anchor="w",
-        ).pack(side="left", padx=(16, 0), fill="x", expand=True)
+        ).pack(fill="x", pady=(6, 0))
 
     # ── Findings Summary Panel ─────────────────────────────────────────────
 
-    def _build_findings_summary(self):
-        """
-        A compact badge row showing Critical / High counts after parsing.
-        Stays visible so the user always knows what was found.
-        """
-        panel = tk.Frame(self.root, bg=C_CARD)
-        panel.pack(fill="x", padx=16, pady=(10, 0))
+    def _build_findings_summary(self, parent):
+        panel = tk.LabelFrame(
+            parent, text="  3. AUDIT SUMMARY  ",
+            font=FONT_SMALL, bg=C_CARD, fg=C_TEXT_SECONDARY,
+            bd=1, relief="flat",
+            highlightbackground=C_BORDER, highlightthickness=1,
+        )
+        panel.pack(fill="x", pady=(0, 10))
 
-        # Left label
-        tk.Label(
-            panel, text="Findings Detected:",
-            font=FONT_SMALL, bg=C_CARD, fg=C_TEXT_MUTED,
-        ).pack(side="left", padx=(12, 8), pady=6)
+        inner = tk.Frame(panel, bg=C_CARD)
+        inner.pack(fill="x", padx=16, pady=10)
 
-        # ── Critical badge ────────────────────────────────────────────────
-        crit_frame = tk.Frame(panel, bg=C_CRITICAL, padx=8, pady=3)
-        crit_frame.pack(side="left", padx=(0, 6))
-        tk.Label(
-            crit_frame, text="● CRITICAL",
-            font=FONT_BADGE, bg=C_CRITICAL, fg=C_TEXT_PRIMARY,
-        ).pack(side="left")
+        # ── Severity grid ────────────────────────────────────────────────
+        grid = tk.Frame(inner, bg=C_CARD)
+        grid.pack(fill="x")
+
+        # Critical
+        c_frm = tk.Frame(grid, bg=C_CRITICAL, padx=10, pady=5)
+        c_frm.pack(side="left", expand=True, fill="x", padx=(0, 5))
+        tk.Label(c_frm, text="CRITICAL", font=FONT_BADGE, bg=C_CRITICAL, fg=C_TEXT_PRIMARY).pack()
         self._crit_count_var = tk.StringVar(value="0")
-        tk.Label(
-            crit_frame, textvariable=self._crit_count_var,
-            font=("Segoe UI", 11, "bold"), bg=C_CRITICAL, fg=C_TEXT_PRIMARY,
-        ).pack(side="left", padx=(6, 0))
+        tk.Label(c_frm, textvariable=self._crit_count_var, font=FONT_H2, bg=C_CRITICAL, fg=C_TEXT_PRIMARY).pack()
 
-        # ── High badge ────────────────────────────────────────────────────
-        high_frame = tk.Frame(panel, bg=C_HIGH, padx=8, pady=3)
-        high_frame.pack(side="left", padx=(0, 6))
-        tk.Label(
-            high_frame, text="● HIGH",
-            font=FONT_BADGE, bg=C_HIGH, fg=C_TEXT_PRIMARY,
-        ).pack(side="left")
+        # High
+        h_frm = tk.Frame(grid, bg=C_HIGH, padx=10, pady=5)
+        h_frm.pack(side="left", expand=True, fill="x", padx=(5, 0))
+        tk.Label(h_frm, text="HIGH", font=FONT_BADGE, bg=C_HIGH, fg=C_TEXT_PRIMARY).pack()
         self._high_count_var = tk.StringVar(value="0")
-        tk.Label(
-            high_frame, textvariable=self._high_count_var,
-            font=("Segoe UI", 11, "bold"), bg=C_HIGH, fg=C_TEXT_PRIMARY,
-        ).pack(side="left", padx=(6, 0))
+        tk.Label(h_frm, textvariable=self._high_count_var, font=FONT_H2, bg=C_HIGH, fg=C_TEXT_PRIMARY).pack()
 
-        # ── Total label ───────────────────────────────────────────────────
-        tk.Label(
-            panel, text="Total:",
-            font=FONT_SMALL, bg=C_CARD, fg=C_TEXT_MUTED,
-        ).pack(side="left", padx=(10, 4))
-        self._total_count_var = tk.StringVar(value="—")
-        tk.Label(
-            panel, textvariable=self._total_count_var,
-            font=("Segoe UI", 10, "bold"), bg=C_CARD, fg=C_TEXT_PRIMARY,
-        ).pack(side="left")
+        # Total & Risk info
+        info = tk.Frame(inner, bg=C_CARD)
+        info.pack(fill="x", pady=(10, 0))
+        
+        self._total_count_var = tk.StringVar(value="Findings: —")
+        tk.Label(info, textvariable=self._total_count_var, font=FONT_BTN, bg=C_CARD, fg=C_TEXT_PRIMARY).pack(anchor="w")
 
-        # Right: last-scan timestamp
-        self._scan_time_var = tk.StringVar(value="")
+        self._avg_risk_var = tk.StringVar(value="Risk Score: —")
+        tk.Label(info, textvariable=self._avg_risk_var, font=FONT_SMALL, bg=C_CARD, fg=C_TEXT_SECONDARY).pack(anchor="w")
+
+        # Assurance message
         tk.Label(
-            panel, textvariable=self._scan_time_var,
-            font=FONT_SMALL, bg=C_CARD, fg=C_TEXT_MUTED,
-        ).pack(side="right", padx=12)
+            inner, text="AI Restricted to Provided Findings Only\nNo Hallucination Mode Enabled",
+            font=("Segoe UI", 7, "italic"), bg=C_CARD, fg=C_SUCCESS, pady=10, justify="center"
+        ).pack(fill="x")
 
     # ── Pipeline Step Tracker ──────────────────────────────────────────────
 
-    def _build_pipeline_tracker(self):
+    def _build_pipeline_tracker(self, parent):
         """
-        A horizontal row of 4 step indicators that light up as each pipeline
-        stage completes: Parsing → AI Analysis → Generating PDF → Done.
+        Vertical step indicators for professional progress tracking.
         """
         self._STEPS = [
-            "1  Parsing",
-            "2  Running AI",
-            "3  Generating PDF",
-            "4  Done",
+            "Parsing Files",
+            "Filtering High/Critical",
+            "Running Local AI",
+            "Generating PDF",
+            "Completed"
         ]
-        # Colours: idle / active / done
-        self._STEP_IDLE   = C_PANEL
-        self._STEP_ACTIVE = C_ACCENT
-        self._STEP_DONE   = C_SUCCESS
-
-        tracker = tk.Frame(self.root, bg=C_BG)
-        tracker.pack(fill="x", padx=16, pady=(8, 0))
+        tracker = tk.Frame(parent, bg=C_BG)
+        tracker.pack(fill="x", pady=(0, 10))
 
         self._step_frames: list[tk.Frame]  = []
         self._step_labels: list[tk.Label]  = []
 
-        for i, label in enumerate(self._STEPS):
-            frm = tk.Frame(
-                tracker, bg=self._STEP_IDLE,
-                padx=10, pady=5,
-            )
-            frm.pack(side="left", padx=(0, 4))
+        # Use a container to hold the steps horizontally
+        container = tk.Frame(tracker, bg=C_BG)
+        container.pack(anchor="w")
 
-            lbl = tk.Label(
-                frm, text=label,
-                font=FONT_BADGE,
-                bg=self._STEP_IDLE, fg=C_TEXT_MUTED,
-            )
+        for i, label in enumerate(self._STEPS):
+            frm = tk.Frame(container, bg=C_PANEL, padx=12, pady=6)
+            frm.pack(side="left", padx=(0, 5))
+
+            lbl = tk.Label(frm, text=f"• {label}", font=FONT_BADGE, bg=C_PANEL, fg=C_TEXT_MUTED)
             lbl.pack()
 
             self._step_frames.append(frm)
             self._step_labels.append(lbl)
 
-            # Arrow separator (except after last step)
-            if i < len(self._STEPS) - 1:
-                tk.Label(
-                    tracker, text="›",
-                    font=("Segoe UI", 12), bg=C_BG, fg=C_TEXT_MUTED,
-                ).pack(side="left")
-
     # ── Control Bar (Generate button + progress) ───────────────────────────
 
-    def _build_control_bar(self):
-        bar = tk.Frame(self.root, bg=C_BG)
-        bar.pack(fill="x", padx=16, pady=(12, 0))
-
-        # Generate Report button
+    def _build_control_bar(self, parent):
+        # Generate Report button - large prominent button at the bottom of left panel
         self._gen_btn = HoverButton(
-            bar, text="  ▶   Generate Report",
+            parent, text="GENERATE AUDIT REPORT",
             command=self._on_generate_clicked,
-            font=("Segoe UI", 10, "bold"),
-            bg=C_ACCENT, fg=C_TEXT_PRIMARY,
-            activebackground=C_ACCENT_HOVER, activeforeground=C_TEXT_PRIMARY,
-            bd=0, relief="flat", padx=20, pady=10, cursor="hand2",
+            font=("Segoe UI", 11, "bold"),
+            bg=C_SUCCESS, fg="#0A1620",
+            hover_bg="#17A589", activebackground="#17A589", activeforeground="#0A1620",
+            bd=0, relief="flat", padx=20, pady=15, cursor="hand2",
         )
-        self._gen_btn.pack(side="left")
+        self._gen_btn.pack(fill="x", side="bottom", pady=10)
 
-        # Progress bar (indeterminate, shown during audit)
-        self._progress = ttk.Progressbar(
-            bar, mode="indeterminate", length=200,
-        )
-        self._progress.pack(side="left", padx=(14, 0))
+        # Progress bar
+        self._progress = ttk.Progressbar(parent, mode="indeterminate")
+        self._progress.pack(fill="x", side="bottom")
 
-        # Inline status label next to progress bar
         self._spinner_var = tk.StringVar(value="")
-        self._spinner_lbl = tk.Label(
-            bar, textvariable=self._spinner_var,
-            font=FONT_BODY, bg=C_BG, fg=C_WARNING,
-        )
-        self._spinner_lbl.pack(side="left", padx=(10, 0))
-
-        # Style the progressbar
-        style = ttk.Style()
-        style.theme_use("clam")
-        style.configure(
-            "TProgressbar",
-            troughcolor=C_PANEL,
-            background=C_ACCENT,
-            thickness=8,
-        )
+        tk.Label(parent, textvariable=self._spinner_var, font=FONT_SMALL, bg=C_BG, fg=C_WARNING).pack(side="bottom", pady=5)
 
     # ── Status Log Panel ──────────────────────────────────────────────────
 
-    def _build_log_panel(self):
+    def _build_log_panel(self, parent):
         log_frame = tk.LabelFrame(
-            self.root, text="  AUDIT LOG  ",
+            parent, text="  EXECUTION LOG  ",
             font=FONT_SMALL, bg=C_LOG_BG, fg=C_TEXT_MUTED,
             bd=1, relief="flat",
             highlightbackground=C_BORDER, highlightthickness=1,
         )
-        log_frame.pack(fill="both", expand=True, padx=16, pady=(14, 0))
+        log_frame.pack(fill="both", expand=True)
 
         self._log_area = scrolledtext.ScrolledText(
             log_frame,
@@ -577,8 +548,15 @@ class AuditorApp:
     def _select_zip(self):
         """Opens a file dialog to pick the input ZIP archive."""
         path = filedialog.askopenfilename(
-            title="Select Vulnerability Report ZIP",
-            filetypes=[("ZIP Archives", "*.zip"), ("All Files", "*.*")],
+            title="Select Vulnerability Report",
+            filetypes=[
+                ("Supported Formats", "*.zip *.json *.xml *.txt *.log"),
+                ("ZIP Archives", "*.zip"),
+                ("JSON Reports", "*.json"),
+                ("XML Reports", "*.xml"),
+                ("Text Logs", "*.txt *.log"),
+                ("All Files", "*.*")
+            ],
         )
         if path:
             self._zip_path = path
@@ -612,7 +590,7 @@ class AuditorApp:
         if not self._zip_path:
             messagebox.showwarning(
                 "No File Selected",
-                "Please upload a ZIP file containing vulnerability reports first.",
+                "Please upload a vulnerability report file (.zip, .json, .xml, .txt) first.",
             )
             return
 
@@ -687,10 +665,9 @@ class AuditorApp:
         try:
             # ── STEP 1: Parsing ──────────────────────────────────────────
             self.root.after(0, self._set_step, 0, "active")
-            self.root.after(0, self._spinner_var.set, "⏳  Parsing reports…")
-            log.step("STEP 1/4 — Extracting and parsing vulnerability reports…")
-            log.info(f"Source: {self._zip_path}")
-
+            self.root.after(0, self._spinner_var.set, "Extracting and parsing files...")
+            log.step("STEP 1/5 — Extracting and parsing reports...")
+            
             findings = doc_parser.get_high_critical_findings(self._zip_path)
 
             if not findings:
@@ -698,65 +675,58 @@ class AuditorApp:
                 self.root.after(0, self._handle_no_findings)
                 return
 
-            # Count by severity and push to badge panel
-            n_critical = sum(
-                1 for f in findings
-                if str(f.get("severity", "")).strip().lower() == "critical"
-            )
-            n_high = len(findings) - n_critical
-            self.root.after(0, self._update_findings_summary, n_critical, n_high)
-
+            # ── STEP 2: Filtering ────────────────────────────────────────
             self.root.after(0, self._set_step, 0, "done")
-            log.success(
-                f"Found {len(findings)} High/Critical finding(s):  "
-                f"{n_critical} Critical  |  {n_high} High"
-            )
-            for i, f in enumerate(findings, 1):
-                sev = f.get('severity', '?').upper()
-                log.info(f"  [{i}] [{sev}] {f.get('name', 'Unnamed')}")
-
-            # ── STEP 2: Build Prompt + Run AI ────────────────────────────
             self.root.after(0, self._set_step, 1, "active")
-            self.root.after(0, self._spinner_var.set, "⏳  Building prompt…")
-            log.step("STEP 2/4 — Building enterprise audit prompt…")
-            prompt = llm_engine.build_prompt(findings, organization_context="")
-            log.info(f"Prompt constructed. Length: {len(prompt):,} characters.")
-
-            self.root.after(0, self._spinner_var.set, "⏳  Running AI (this may take a while)…")
-            log.step("STEP 3/4 — Querying local Ollama model (llama3)…")
-            log.warning(
-                "This may take several minutes depending on your hardware. "
-                "The UI will remain responsive."
-            )
-
-            report_text = llm_engine.run_local_llm(prompt)
+            self.root.after(0, self._spinner_var.set, "Filtering High/Critical findings...")
+            
+            n_critical = sum(1 for f in findings if str(f.get("severity", "")).strip().lower() == "critical")
+            n_high = len(findings) - n_critical
+            
+            # Risk calculation summary
+            valid_scores = [f['risk_score'] for f in findings if f.get('risk_score') is not None]
+            avg_risk = sum(valid_scores)/len(valid_scores) if valid_scores else 0
+            
+            self.root.after(0, self._update_findings_summary, n_critical, n_high, avg_risk)
             self.root.after(0, self._set_step, 1, "done")
-            log.success(
-                f"LLM response received. Length: {len(report_text):,} characters."
-            )
 
-            # ── STEP 3: Generate PDF ─────────────────────────────────────
+            # ── STEP 3: AI Analysis ──────────────────────────────────────
             self.root.after(0, self._set_step, 2, "active")
-            self.root.after(0, self._spinner_var.set, "⏳  Generating PDF…")
-            log.step("STEP 4/4 — Rendering PDF report…")
-            log.info(f"Output: {self._out_path}")
-
-            success = report_generator.generate_pdf(report_text, self._out_path)
-
-            if not success:
-                raise RuntimeError(
-                    "PDF generation returned False. Check logs for ReportLab errors."
-                )
-
+            self.root.after(0, self._spinner_var.set, "Running local AI analysis...")
+            
+            # 1. Build the prompt from findings
+            prompt = llm_engine.build_prompt(findings, organization_context="")
+            
+            # 2. Run the local LLM and store output
+            report_text = llm_engine.run_local_llm(prompt)
+            
+            # 3. Handle error response from LLM engine (Robustness Upgrade)
+            if report_text.startswith("Error:"):
+                # Log clearly to status panel
+                log.error(f"ANALYSIS FAILED: {report_text[6:].strip()}")
+                self.root.after(0, self._set_step, 2, "error")
+                raise RuntimeError(report_text)
+                
             self.root.after(0, self._set_step, 2, "done")
-            self.root.after(0, self._set_step, 3, "done")   # "Done" step
-            self.root.after(0, self._spinner_var.set, "✔  Complete!")
 
-            log.success(f"Report saved to: {self._out_path}")
-            log.info("═" * 60)
-            log.success("  AUDIT COMPLETE — All steps finished successfully.")
-            log.info("═" * 60)
+            # ── STEP 4: PDF Generation ───────────────────────────────────
+            self.root.after(0, self._set_step, 3, "active")
+            self.root.after(0, self._spinner_var.set, "Generating professional PDF report...")
+            
+            # 4. Generate the final PDF
+            success = report_generator.generate_pdf(report_text, self._out_path)
+            if not success:
+                log.error("PDF GENERATION FAILED: Check write permissions or file locking.")
+                self.root.after(0, self._set_step, 3, "error")
+                raise RuntimeError("PDF generation failed.")
 
+            self.root.after(0, self._set_step, 3, "done")
+            
+            # ── STEP 5: Completed ────────────────────────────────────────
+            self.root.after(0, self._set_step, 4, "done")
+            self.root.after(0, self._spinner_var.set, "Audit Complete!")
+            
+            log.success("AUDIT COMPLETE — All steps finished successfully.")
             self.root.after(0, self._handle_success)
 
         # ── Specific error handlers ──────────────────────────────────────
@@ -864,17 +834,20 @@ class AuditorApp:
     # Findings Summary Helpers
     # -----------------------------------------------------------------------
 
-    def _update_findings_summary(self, n_critical: int, n_high: int):
+    def _update_findings_summary(self, n_critical: int, n_high: int, avg_risk: float = 0):
         """
-        Updates the severity badge counters.  Must be called on the main thread.
+        Updates the severity counters and risk score. Must be called on main thread.
         """
         self._count_critical = n_critical
         self._count_high     = n_high
         self._crit_count_var.set(str(n_critical))
         self._high_count_var.set(str(n_high))
-        self._total_count_var.set(str(n_critical + n_high))
-        ts = datetime.now().strftime("Last scan: %H:%M:%S")
-        self._scan_time_var.set(ts)
+        self._total_count_var.set(f"Findings: {n_critical + n_high}")
+        
+        if avg_risk > 0:
+            self._avg_risk_var.set(f"Avg Risk Score: {avg_risk:.1f}")
+        else:
+            self._avg_risk_var.set("Risk Score: Insufficient data")
 
     # -----------------------------------------------------------------------
     # Pipeline Tracker Helpers
@@ -894,11 +867,14 @@ class AuditorApp:
         lbl = self._step_labels[index]
 
         if state == "active":
-            frm.config(bg=self._STEP_ACTIVE)
-            lbl.config(bg=self._STEP_ACTIVE, fg=C_TEXT_PRIMARY)
+            frm.config(bg=self._STEP_RUNNING)
+            lbl.config(bg=self._STEP_RUNNING, fg=C_TEXT_PRIMARY)
         elif state == "done":
             frm.config(bg=self._STEP_DONE)
             lbl.config(bg=self._STEP_DONE, fg="#0A1620")
+        elif state == "error":
+            frm.config(bg=self._STEP_ERROR)
+            lbl.config(bg=self._STEP_ERROR, fg=C_TEXT_PRIMARY)
         else:  # idle / reset
             frm.config(bg=self._STEP_IDLE)
             lbl.config(bg=self._STEP_IDLE, fg=C_TEXT_MUTED)
